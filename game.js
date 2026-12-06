@@ -16,12 +16,11 @@
   const WORLD = { w: 2400, h: 1800 };
   const ROUND_SECONDS = 120;
   const COLORS = ['#e9ad67','#d8725c','#81b7a5','#8499c9','#e7d17c','#c68ab2','#e1e6e3'];
-  let width = 0, height = 0, dpr = 1, last = 0, running = false, started = false;
+  let width = 0, height = 0, dpr = 1, last = 0, running = false;
   let timeLeft = ROUND_SECONDS, score = 0, objects = [], bots = [], player;
   let pointer = { x: 0, y: 0, active: false };
   let keys = new Set(), feedTimeout;
-  let audioEnabled = false;
-  let audio;
+  let audioEnabled = false, audio;
 
   const rand = (min, max) => Math.random() * (max - min) + min;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
@@ -37,7 +36,6 @@
 
   function makeWorld() {
     objects = [];
-    // 街区道路网格，物件放置在街道间的空地上。
     const kinds = [
       { name: '小石块', min: 4, max: 7, points: 2, shape: 'rock' },
       { name: '行人', min: 7, max: 10, points: 5, shape: 'person' },
@@ -47,25 +45,22 @@
       { name: '小屋', min: 23, max: 29, points: 30, shape: 'house' }
     ];
     for (let i = 0; i < 390; i++) {
-      let x = rand(48, WORLD.w - 48), y = rand(48, WORLD.h - 48);
-      // 让道路保持畅通：靠近网格道路的区域不放置大型物件。
-      const gx = x % 400, gy = y % 360;
-      if (gx < 64 || gy < 55) { i--; continue; }
-      let kind;
+      const x = rand(48, WORLD.w - 48), y = rand(48, WORLD.h - 48);
+      if (x % 400 < 64 || y % 360 < 55) { i--; continue; }
       const r = Math.random();
-      if (r < .34) kind = kinds[0]; else if (r < .53) kind = kinds[1];
-      else if (r < .69) kind = kinds[2]; else if (r < .84) kind = kinds[3];
-      else if (r < .96) kind = kinds[4]; else kind = kinds[5];
+      const kind = r < .34 ? kinds[0] : r < .53 ? kinds[1] : r < .69 ? kinds[2] : r < .84 ? kinds[3] : r < .96 ? kinds[4] : kinds[5];
       objects.push({ x, y, r: rand(kind.min, kind.max), points: kind.points, name: kind.name, shape: kind.shape, color: COLORS[Math.floor(rand(0, COLORS.length))], alive: true, phase: rand(0, Math.PI * 2) });
     }
-    player = { x: WORLD.w / 2, y: WORLD.h / 2, r: 24, vx: 0, vy: 0, color: '#20202b', score: 0 };
+    // alive 必须显式设为 true：绘制函数会跳过已消失的洞。
+    player = { x: WORLD.w / 2, y: WORLD.h / 2, r: 28, vx: 0, vy: 0, color: '#20202b', score: 0, alive: true };
     const names = ['橘子汽水', '小蓝洞', '咕噜咕噜', '黑洞同学'];
-    bots = names.map((name, i) => ({ x: rand(140, WORLD.w - 140), y: rand(130, WORLD.h - 130), r: rand(22, 27), vx: 0, vy: 0, targetX: 0, targetY: 0, color: ['#ff8b58','#78b8ee','#bb92f2','#f2ca65'][i], name, score: 0, think: 0, direction: rand(0, Math.PI * 2), alive: true }));
+    bots = names.map((name, i) => ({ x: rand(140, WORLD.w - 140), y: rand(130, WORLD.h - 130), r: rand(22, 27), vx: 0, vy: 0, targetX: 0, targetY: 0, color: ['#ff8b58','#78b8ee','#bb92f2','#f2ca65'][i], name, score: 0, think: 0, alive: true }));
     bots.forEach(b => { b.targetX = b.x; b.targetY = b.y; });
   }
 
   function startGame() {
-    makeWorld(); score = 0; timeLeft = ROUND_SECONDS; running = true; started = true;
+    makeWorld(); score = 0; timeLeft = ROUND_SECONDS; running = true;
+    scoreEl.textContent = '0'; sizeEl.textContent = Math.round(player.r);
     overlay.classList.add('hidden'); tip.style.opacity = '1'; feed.innerHTML = '';
     last = performance.now(); requestAnimationFrame(loop);
   }
@@ -81,6 +76,9 @@
   window.addEventListener('keydown', e => { const key = e.key.toLowerCase(); if (['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].includes(key)) { keys.add(key); e.preventDefault(); } });
   window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 
+  function cameraPosition() {
+    return { x: WORLD.w < width ? WORLD.w / 2 : clamp(player.x, width/2, WORLD.w-width/2), y: WORLD.h < height ? WORLD.h / 2 : clamp(player.y, height/2, WORLD.h-height/2) };
+  }
   function updatePlayer(dt, camera) {
     let dx = 0, dy = 0;
     if (keys.has('a') || keys.has('arrowleft')) dx--;
@@ -89,13 +87,13 @@
     if (keys.has('s') || keys.has('arrowdown')) dy++;
     if (dx || dy) { const len = Math.hypot(dx, dy); dx /= len; dy /= len; }
     else if (pointer.active) {
-      const targetX = camera.x + (pointer.x - width / 2);
-      const targetY = camera.y + (pointer.y - height / 2);
+      const targetX = camera.x + pointer.x - width / 2;
+      const targetY = camera.y + pointer.y - height / 2;
       dx = targetX - player.x; dy = targetY - player.y;
       const len = Math.hypot(dx, dy);
       if (len > 9) { dx /= len; dy /= len; } else { dx = 0; dy = 0; }
     }
-    const speed = 250 * Math.pow(24 / player.r, .22);
+    const speed = 250 * Math.pow(28 / player.r, .22);
     player.vx += (dx * speed - player.vx) * Math.min(1, dt * 5);
     player.vy += (dy * speed - player.vy) * Math.min(1, dt * 5);
     player.x = clamp(player.x + player.vx * dt, player.r, WORLD.w - player.r);
@@ -104,10 +102,10 @@
 
   function updateBots(dt) {
     bots.forEach(bot => {
+      if (!bot.alive) return;
       bot.think -= dt;
       if (bot.think <= 0) {
         bot.think = rand(.7, 1.8);
-        // 优先寻找当前能吞下的近处物件。
         let target = null, best = Infinity;
         for (const obj of objects) {
           if (!obj.alive || obj.r > bot.r * .72) continue;
@@ -125,9 +123,7 @@
       bot.y = clamp(bot.y + bot.vy * dt, bot.r, WORLD.h - bot.r);
       for (const obj of objects) {
         if (!obj.alive || obj.r > bot.r * .69) continue;
-        if (dist2(bot, obj) < (bot.r * .82) ** 2) {
-          obj.alive = false; bot.score += obj.points; bot.r = Math.min(70, bot.r + Math.max(.22, obj.r * .035));
-        }
+        if (dist2(bot, obj) < (bot.r * .82) ** 2) { obj.alive = false; bot.score += obj.points; bot.r = Math.min(70, bot.r + Math.max(.22, obj.r * .035)); }
       }
     });
   }
@@ -137,12 +133,10 @@
       if (!obj.alive || obj.r > player.r * .72) continue;
       if (dist2(player, obj) < (player.r * .79) ** 2) {
         obj.alive = false; score += obj.points; player.r = Math.min(96, player.r + Math.max(.35, obj.r * .055));
-        player.score = score; showFeed(obj.name, obj.points); playPop();
-        scoreEl.textContent = score.toLocaleString('zh-CN');
-        sizeEl.textContent = Math.round(player.r);
+        showFeed(obj.name, obj.points); playPop();
+        scoreEl.textContent = score.toLocaleString('zh-CN'); sizeEl.textContent = Math.round(player.r);
       }
     }
-    // 玩家靠近较小的对手时，可以将其吞下并获得奖励。
     bots.forEach(bot => {
       if (bot.alive && player.r > bot.r * 1.18 && dist2(player, bot) < (player.r * .76) ** 2) {
         bot.alive = false; score += 100; player.r = Math.min(96, player.r + 5);
@@ -161,7 +155,6 @@
 
   function drawGround(camX, camY) {
     ctx.fillStyle = '#7b987a'; ctx.fillRect(0, 0, width, height);
-    // 柔和草地纹理
     for (let y = -((camY - height/2) % 80); y < height + 80; y += 80) {
       for (let x = -((camX - width/2) % 80); x < width + 80; x += 80) {
         const wx = x + camX - width/2, wy = y + camY - height/2;
@@ -171,16 +164,12 @@
       }
     }
     ctx.save(); ctx.translate(width/2 - camX, height/2 - camY);
-    // 道路网格
     for (let x = 0; x <= WORLD.w; x += 400) { ctx.fillStyle = '#c9c7b5'; ctx.fillRect(x - 34, 0, 68, WORLD.h); ctx.fillStyle = '#dfd9c4'; ctx.fillRect(x - 37, 0, 3, WORLD.h); ctx.fillRect(x + 34, 0, 3, WORLD.h); }
     for (let y = 0; y <= WORLD.h; y += 360) { ctx.fillStyle = '#c9c7b5'; ctx.fillRect(0, y - 28, WORLD.w, 56); ctx.fillStyle = '#dfd9c4'; ctx.fillRect(0, y - 31, WORLD.w, 3); ctx.fillRect(0, y + 28, WORLD.w, 3); }
-    // 道路虚线
     ctx.strokeStyle = '#f1e8c6'; ctx.lineWidth = 2; ctx.setLineDash([12, 14]);
     for (let x = 0; x <= WORLD.w; x += 400) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD.h); ctx.stroke(); }
     for (let y = 0; y <= WORLD.h; y += 360) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD.w, y); ctx.stroke(); }
-    ctx.setLineDash([]);
-    // 世界边界
-    ctx.strokeStyle = '#395855'; ctx.lineWidth = 12; ctx.strokeRect(4, 4, WORLD.w - 8, WORLD.h - 8);
+    ctx.setLineDash([]); ctx.strokeStyle = '#395855'; ctx.lineWidth = 12; ctx.strokeRect(4, 4, WORLD.w - 8, WORLD.h - 8);
     ctx.restore();
   }
 
@@ -217,20 +206,34 @@
 
   function roundRect(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 
+  // Layered ellipses, highlights, and cast shadows give the hole a beveled 3D-well look in Canvas.
   function drawHole(hole, camX, camY, isPlayer) {
     if (!hole.alive) return;
     const sx = hole.x - camX + width/2, sy = hole.y - camY + height/2, r = hole.r;
-    if (sx < -r-20 || sy < -r-20 || sx > width+r+20 || sy > height+r+20) return;
+    if (sx < -r-30 || sy < -r-30 || sx > width+r+30 || sy > height+r+30) return;
     ctx.save();
-    // 环形柔光与坑口阴影
-    if (isPlayer) { ctx.shadowColor = '#11131d'; ctx.shadowBlur = 20; }
-    ctx.fillStyle = isPlayer ? '#22212a' : hole.color; ctx.beginPath(); ctx.ellipse(sx, sy + r*.2, r*1.13, r*.82, 0, 0, Math.PI*2); ctx.fill();
-    ctx.shadowBlur = 0;
-    const grad = ctx.createRadialGradient(sx-r*.18, sy-r*.22, r*.06, sx, sy, r*1.03);
-    grad.addColorStop(0, '#05060b'); grad.addColorStop(.64, '#11121b'); grad.addColorStop(1, isPlayer ? '#363340' : hole.color);
-    ctx.fillStyle = grad; ctx.beginPath(); ctx.ellipse(sx, sy, r, r*.74, 0, 0, Math.PI*2); ctx.fill();
-    ctx.strokeStyle = isPlayer ? '#55505f' : '#ffffff99'; ctx.lineWidth = Math.max(1.5, r*.055); ctx.beginPath(); ctx.ellipse(sx, sy, r*.93, r*.68, 0, 0, Math.PI*2); ctx.stroke();
-    if (!isPlayer && r > 20) { ctx.fillStyle = '#fff'; ctx.font = '600 10px "Noto Sans SC",sans-serif'; ctx.textAlign = 'center'; ctx.fillText(hole.name, sx, sy-r-9); }
+    // Contact shadow makes the hole feel seated in the scene.
+    ctx.fillStyle = '#12151a72'; ctx.beginPath(); ctx.ellipse(sx+3, sy+r*.5, r*1.35, r*.82, 0, 0, Math.PI*2); ctx.fill();
+    // Thick raised lip: lower dark bevel, metallic/color rim, then a bright upper highlight.
+    ctx.fillStyle = isPlayer ? '#101018' : '#20242b';
+    ctx.beginPath(); ctx.ellipse(sx, sy+r*.12, r*1.28, r*.94, 0, 0, Math.PI*2); ctx.fill();
+    const rim = ctx.createLinearGradient(sx-r, sy-r, sx+r, sy+r);
+    if (isPlayer) { rim.addColorStop(0, '#fff0bd'); rim.addColorStop(.22, '#ffb357'); rim.addColorStop(.55, '#f48149'); rim.addColorStop(1, '#9d3e51'); }
+    else { rim.addColorStop(0, '#ffffff'); rim.addColorStop(.5, hole.color); rim.addColorStop(1, '#31333d'); }
+    ctx.fillStyle = rim; ctx.beginPath(); ctx.ellipse(sx, sy, r*1.2, r*.86, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = isPlayer ? '#6e3540' : '#171a21'; ctx.beginPath(); ctx.ellipse(sx, sy+r*.12, r*1.04, r*.72, 0, 0, Math.PI*2); ctx.fill();
+    // Deep inner cavity with a directional highlight and a black center.
+    const grad = ctx.createRadialGradient(sx-r*.28, sy-r*.42, r*.03, sx, sy+r*.08, r*1.05);
+    grad.addColorStop(0, '#4b4b59'); grad.addColorStop(.28, '#20212d'); grad.addColorStop(.72, '#080910'); grad.addColorStop(1, '#020307');
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.ellipse(sx, sy-r*.02, r*.98, r*.68, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = isPlayer ? '#ffe0a2' : '#ffffffa8'; ctx.lineWidth = Math.max(1.5, r*.055);
+    ctx.beginPath(); ctx.ellipse(sx-r*.06, sy-r*.08, r*1.12, r*.79, 0, Math.PI*1.08, Math.PI*1.92); ctx.stroke();
+    if (isPlayer) {
+      // Small center glint keeps the player's hole easy to identify at a glance.
+      ctx.fillStyle = '#ffcc83'; ctx.globalAlpha = .72; ctx.beginPath(); ctx.ellipse(sx-r*.35, sy-r*.28, Math.max(2,r*.11), Math.max(1.5,r*.06), -.3, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1;
+    } else if (r > 20) {
+      ctx.fillStyle = '#fff'; ctx.font = '600 10px "Noto Sans SC",sans-serif'; ctx.textAlign = 'center'; ctx.fillText(hole.name, sx, sy-r-11);
+    }
     ctx.restore();
   }
 
@@ -246,13 +249,13 @@
   }
 
   function render() {
-    const cameraX = clamp(player.x, width/2, WORLD.w-width/2), cameraY = clamp(player.y, height/2, WORLD.h-height/2);
-    // 小屏幕比地图大的时候，镜头仍然以玩家为中心。
-    const camX = WORLD.w < width ? WORLD.w/2 : cameraX, camY = WORLD.h < height ? WORLD.h/2 : cameraY;
-    drawGround(camX, camY);
-    objects.forEach(o => drawObject(o, camX, camY));
-    bots.forEach(b => drawHole(b, camX, camY, false));
-    drawHole(player, camX, camY, true);
+    const camera = cameraPosition();
+    drawGround(camera.x, camera.y);
+    // Draw the closest objects first and the player last so it is never hidden by scenery.
+    objects.sort((a, b) => a.y - b.y);
+    objects.forEach(o => drawObject(o, camera.x, camera.y));
+    bots.forEach(b => drawHole(b, camera.x, camera.y, false));
+    drawHole(player, camera.x, camera.y, true);
     drawMinimap();
   }
 
@@ -260,26 +263,21 @@
     if (!running) return;
     const dt = Math.min((now - last) / 1000, .04); last = now;
     timeLeft = Math.max(0, timeLeft - dt);
-    const camX = clamp(player.x, width/2, WORLD.w-width/2), camY = clamp(player.y, height/2, WORLD.h-height/2);
-    updatePlayer(dt, { x: WORLD.w < width ? WORLD.w/2 : camX, y: WORLD.h < height ? WORLD.h/2 : camY });
-    updateBots(dt); consume(); render(); updateTimer();
+    updatePlayer(dt, cameraPosition()); updateBots(dt); consume(); render(); updateTimer();
     if (timeLeft <= 0) { endGame(); return; }
     requestAnimationFrame(loop);
   }
 
   function updateTimer() {
     const total = Math.ceil(timeLeft), mm = String(Math.floor(total/60)).padStart(2,'0'), ss = String(total%60).padStart(2,'0');
-    timerEl.textContent = `${mm}:${ss}`;
-    timerEl.style.color = total <= 15 ? '#ff7777' : '';
+    timerEl.textContent = `${mm}:${ss}`; timerEl.style.color = total <= 15 ? '#ff7777' : '';
   }
-
   function endGame() {
     running = false; const rank = 1 + bots.filter(b => b.alive && b.score > score).length;
     titleEl.innerHTML = rank === 1 ? '你是<span>吞噬之王！</span>' : '挑战<span>结束</span>';
     textEl.textContent = `本局得分 ${score.toLocaleString('zh-CN')}，黑洞尺寸 ${Math.round(player.r)}。${rank === 1 ? '太棒了，整座城市都被你征服！' : `你获得了第 ${rank} 名，再来一局冲击榜首吧！`}`;
     startButton.innerHTML = '再玩一局 <span>↻</span>'; overlay.classList.remove('hidden');
   }
-
   function playPop() {
     if (!audioEnabled) return;
     try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); const osc = audio.createOscillator(), gain = audio.createGain(); osc.type='sine'; osc.frequency.setValueAtTime(420,audio.currentTime); osc.frequency.exponentialRampToValueAtTime(160,audio.currentTime+.09); gain.gain.setValueAtTime(.08,audio.currentTime); gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.1); osc.connect(gain); gain.connect(audio.destination); osc.start(); osc.stop(audio.currentTime+.11); } catch (_) { /* 音效不可用时不影响游戏 */ }
@@ -287,7 +285,6 @@
   soundButton.addEventListener('click', () => { audioEnabled = !audioEnabled; soundButton.classList.toggle('muted', !audioEnabled); soundButton.textContent = audioEnabled ? '♫' : '♪'; soundButton.setAttribute('aria-label', audioEnabled ? '关闭音效' : '开启音效'); });
 
   makeWorld(); render();
-  // 主页展示时保持渲染地图背景，按钮点击后正式开局。
   function idleRender() { if (!running) { render(); requestAnimationFrame(idleRender); } }
   requestAnimationFrame(idleRender);
 })();
