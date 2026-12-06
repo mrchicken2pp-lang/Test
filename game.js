@@ -1,7 +1,6 @@
 'use strict';
 (() => {
   const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
   const scoreEl = document.getElementById('score');
   const sizeEl = document.getElementById('size');
   const timerEl = document.getElementById('timer');
@@ -13,278 +12,154 @@
   const feed = document.getElementById('feed');
   const soundButton = document.getElementById('soundButton');
 
+  if (!window.THREE) {
+    textEl.textContent = '3D 引擎加载失败，请检查网络连接后刷新页面。';
+    startButton.disabled = true;
+    return;
+  }
+  const THREE = window.THREE;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace || THREE.SRGBColorSpace;
+  renderer.setClearColor(0x9fc3c5);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fc3c5);
+  scene.fog = new THREE.Fog(0x9fc3c5, 800, 2300);
+  const camera = new THREE.PerspectiveCamera(48, 1, 1, 4000);
+  camera.position.set(0, 620, 380);
+  const hemi = new THREE.HemisphereLight(0xe4f6ff, 0x566044, 2.0); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffedcf, 3.2); sun.position.set(-450, 900, -250); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -1100; sun.shadow.camera.right = 1100; sun.shadow.camera.top = 1100; sun.shadow.camera.bottom = -1100; sun.shadow.bias = -0.0004; scene.add(sun);
   const WORLD = { w: 2400, h: 1800 };
   const ROUND_SECONDS = 120;
   const COLORS = ['#e9ad67','#d8725c','#81b7a5','#8499c9','#e7d17c','#c68ab2','#e1e6e3'];
-  let width = 0, height = 0, dpr = 1, last = 0, running = false;
+  let width = 0, height = 0, last = 0, running = false;
   let timeLeft = ROUND_SECONDS, score = 0, objects = [], bots = [], player;
   let pointer = { x: 0, y: 0, active: false };
-  let keys = new Set(), feedTimeout;
-  let audioEnabled = false, audio;
-
+  let keys = new Set(), feedTimeout, audioEnabled = false, audio;
   const rand = (min, max) => Math.random() * (max - min) + min;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  const mat = (color, roughness = .82) => new THREE.MeshStandardMaterial({ color, roughness });
+  const groundMat = mat('#789477');
 
   function resize() {
-    const rect = canvas.getBoundingClientRect();
-    width = rect.width; height = rect.height; dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const rect = canvas.getBoundingClientRect(); width = rect.width; height = rect.height;
+    renderer.setSize(width, height, false); camera.aspect = width / Math.max(height, 1); camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resize); resize();
 
+  function box(parent, x, y, z, sx, sy, sz, color, cast = true) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat(color));
+    m.position.set(x, y + sy / 2, z); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m;
+  }
+  function buildCity() {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD.w, WORLD.h), groundMat);
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.position.set(WORLD.w/2, -.8, WORLD.h/2); scene.add(ground);
+    const roadMat = mat('#c8c3ae'), lineMat = mat('#efe5c3');
+    for (let x = 0; x <= WORLD.w; x += 400) {
+      const road = new THREE.Mesh(new THREE.BoxGeometry(68, .5, WORLD.h), roadMat); road.position.set(x, -.35, WORLD.h/2); road.receiveShadow = true; scene.add(road);
+      for (let z = 25; z < WORLD.h; z += 45) box(scene, x, -.05, z, 2, .08, 18, '#f3e7c4', false);
+    }
+    for (let z = 0; z <= WORLD.h; z += 360) {
+      const road = new THREE.Mesh(new THREE.BoxGeometry(WORLD.w, .5, 56), roadMat); road.position.set(WORLD.w/2, -.35, z); road.receiveShadow = true; scene.add(road);
+      for (let x = 25; x < WORLD.w; x += 45) box(scene, x, -.05, z, 18, .08, 2, '#f3e7c4', false);
+    }
+    // Low buildings and planted courtyards create a recognizable 3D city grid.
+    for (let bx = 90; bx < WORLD.w; bx += 400) for (let bz = 80; bz < WORLD.h; bz += 360) {
+      const x = bx + 105, z = bz + 95;
+      if (x > WORLD.w - 100 || z > WORLD.h - 90) continue;
+      const colors = ['#d3b99a','#c8d0c3','#d8c8a9','#bfc9c7'];
+      const w = rand(90, 142), d = rand(82, 130), h = rand(18, 54);
+      const building = box(scene, x, 0, z, w, h, d, colors[Math.floor(rand(0, colors.length))]);
+      building.position.x = x + rand(-30, 30); building.position.z = z + rand(-25, 25);
+      box(scene, building.position.x, h, building.position.z, w * .72, 3, d * .72, '#778b87');
+    }
+    const border = new THREE.Mesh(new THREE.BoxGeometry(WORLD.w, 6, WORLD.h), new THREE.EdgesGeometry(new THREE.BoxGeometry(WORLD.w, 6, WORLD.h)), new THREE.LineBasicMaterial({ color: 0x38554d }));
+    border.position.set(WORLD.w/2, 1, WORLD.h/2); scene.add(border);
+  }
+  buildCity();
+
+  function makeObjectMesh(obj) {
+    const group = new THREE.Group(); group.position.set(obj.x, 0, obj.y); scene.add(group);
+    const c = obj.color;
+    if (obj.shape === 'tree') {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(obj.r*.16, obj.r*.22, obj.r*1.1, 7), mat('#74543a)); trunk.position.y = obj.r*.55; trunk.castShadow = true; group.add(trunk);
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(obj.r, 9, 7), mat('#39754c)); crown.scale.y = .8; crown.position.y = obj.r*1.5; crown.castShadow = true; group.add(crown);
+      const top = new THREE.Mesh(new THREE.SphereGeometry(obj.r*.68, 8, 6), mat('#599260)); top.position.set(-obj.r*.25, obj.r*1.85, 0); top.castShadow = true; group.add(top);
+    } else if (obj.shape === 'car') {
+      box(group, 0, 0, 0, obj.r*2.2, obj.r*.7, obj.r*1.2, c);
+      box(group, 0, obj.r*.7, 0, obj.r*1.05, obj.r*.65, obj.r*.9, '#9cc9ce');
+      for (const sx of [-1,1]) for (const sz of [-1,1]) { const wheel = new THREE.Mesh(new THREE.CylinderGeometry(obj.r*.22,obj.r*.22,obj.r*.16,10),mat('#252a2d')); wheel.rotation.z=Math.PI/2; wheel.position.set(sx*obj.r*.65,obj.r*.22,sz*obj.r*.54); group.add(wheel); }
+      group.rotation.y = Math.round(obj.phase) % 2 ? Math.PI/2 : 0;
+    } else if (obj.shape === 'house') {
+      box(group,0,0,0,obj.r*1.45,obj.r*1.2,obj.r*1.4,'#dfc99e');
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(obj.r*1.25,obj.r*.85,4),mat(c)); roof.position.y=obj.r*1.55; roof.rotation.y=Math.PI/4; roof.castShadow=true; group.add(roof);
+      box(group,0,0,obj.r*.45,obj.r*.36,obj.r*.72,obj.r*.12,'#805c47');
+    } else if (obj.shape === 'person') {
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(obj.r*.23,obj.r*.5,3,7),mat(['#4c6781','#ce7655','#725486','#cfb77c'][Math.floor(obj.phase)%4])); body.position.y=obj.r*.5; body.castShadow=true; group.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(obj.r*.2,8,7),mat('#e2b891)); head.position.y=obj.r*1.05; group.add(head);
+    } else if (obj.shape === 'lamp') {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(obj.r*.08,obj.r*.1,obj.r*1.6,8),mat('#51575a')); pole.position.y=obj.r*.8; pole.castShadow=true; group.add(pole);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(obj.r*.32,8,7),new THREE.MeshStandardMaterial({color:'#f1df9b',emissive:'#8b7134',emissiveIntensity:.6})); bulb.position.y=obj.r*1.7; group.add(bulb);
+    } else {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(obj.r*.8,0),mat('#8d8e86')); rock.position.y=obj.r*.55; rock.scale.y=.7; rock.castShadow=true; group.add(rock);
+    }
+    obj.mesh = group;
+  }
+
+  function makeHole(color, initialRadius, isPlayer) {
+    const group = new THREE.Group();
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(initialRadius*1.55,32),new THREE.MeshBasicMaterial({color:0x10131a,transparent:true,opacity:.35}));
+    shadow.rotation.x=-Math.PI/2; shadow.position.y=.03; group.add(shadow);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(initialRadius*1.2,initialRadius*1.32,initialRadius*.3,40),mat(isPlayer?'#3c2532':color)); base.position.y=initialRadius*.12; base.receiveShadow=true; group.add(base);
+    const cavity = new THREE.Mesh(new THREE.CylinderGeometry(initialRadius*.98,initialRadius*.82,initialRadius*.34,48),new THREE.MeshStandardMaterial({color:0x03040a,roughness:.22,metalness:.25})); cavity.position.y=initialRadius*.29; group.add(cavity);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(initialRadius,initialRadius*.18,12,48),new THREE.MeshStandardMaterial({color:isPlayer?0xffa64d:color,roughness:.3,metalness:.18,emissive:isPlayer?0x9a3e17:0x000000,emissiveIntensity:isPlayer?.32:0}));
+    rim.rotation.x=Math.PI/2; rim.position.y=initialRadius*.43; rim.castShadow=true; group.add(rim);
+    const inner = new THREE.Mesh(new THREE.TorusGeometry(initialRadius*.72,initialRadius*.055,8,40),mat(isPlayer?'#ffe5ae':'#ffffff'));
+    inner.rotation.x=Math.PI/2; inner.position.y=initialRadius*.48; group.add(inner);
+    if (isPlayer) {
+      // Floating arrow and label make the player's own hole unmistakable.
+      const marker = new THREE.Mesh(new THREE.ConeGeometry(initialRadius*.23,initialRadius*.42,3),new THREE.MeshBasicMaterial({color:0xffe6a3}));
+      marker.position.set(0,initialRadius*1.25,-initialRadius*1.35); marker.rotation.x=.25; group.add(marker);
+      const canvasLabel=document.createElement('canvas'); canvasLabel.width=256; canvasLabel.height=64;
+      const c=canvasLabel.getContext('2d'); c.font='bold 34px sans-serif'; c.textAlign='center'; c.fillStyle='#fff4d8'; c.shadowColor='#50220c'; c.shadowBlur=8; c.fillText('你',128,44);
+      const texture=new THREE.CanvasTexture(canvasLabel); const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false})); sprite.scale.set(initialRadius*1.5,initialRadius*.38,1); sprite.position.y=initialRadius*1.65; group.add(sprite);
+    }
+    group.userData.baseRadius=initialRadius; group.userData.isPlayer=isPlayer; scene.add(group); return group;
+  }
+
   function makeWorld() {
     objects = [];
-    const kinds = [
-      { name: '小石块', min: 4, max: 7, points: 2, shape: 'rock' },
-      { name: '行人', min: 7, max: 10, points: 5, shape: 'person' },
-      { name: '路灯', min: 9, max: 13, points: 8, shape: 'lamp' },
-      { name: '树木', min: 12, max: 17, points: 12, shape: 'tree' },
-      { name: '汽车', min: 16, max: 22, points: 20, shape: 'car' },
-      { name: '小屋', min: 23, max: 29, points: 30, shape: 'house' }
-    ];
-    for (let i = 0; i < 390; i++) {
-      const x = rand(48, WORLD.w - 48), y = rand(48, WORLD.h - 48);
-      if (x % 400 < 64 || y % 360 < 55) { i--; continue; }
-      const r = Math.random();
-      const kind = r < .34 ? kinds[0] : r < .53 ? kinds[1] : r < .69 ? kinds[2] : r < .84 ? kinds[3] : r < .96 ? kinds[4] : kinds[5];
-      objects.push({ x, y, r: rand(kind.min, kind.max), points: kind.points, name: kind.name, shape: kind.shape, color: COLORS[Math.floor(rand(0, COLORS.length))], alive: true, phase: rand(0, Math.PI * 2) });
+    const kinds=[{name:'小石块',min:4,max:7,points:2,shape:'rock'},{name:'行人',min:7,max:10,points:5,shape:'person'},{name:'路灯',min:9,max:13,points:8,shape:'lamp'},{name:'树木',min:12,max:17,points:12,shape:'tree'},{name:'汽车',min:16,max:22,points:20,shape:'car'},{name:'小屋',min:23,max:29,points:30,shape:'house'}];
+    for(let i=0;i<390;i++){
+      const x=rand(48,WORLD.w-48),y=rand(48,WORLD.h-48); if(x%400<64||y%360<55){i--;continue;}
+      const n=Math.random(),kind=n<.34?kinds[0]:n<.53?kinds[1]:n<.69?kinds[2]:n<.84?kinds[3]:n<.96?kinds[4]:kinds[5];
+      const obj={x,y,r:rand(kind.min,kind.max),points:kind.points,name:kind.name,shape:kind.shape,color:COLORS[Math.floor(rand(0,COLORS.length))],alive:true,phase:rand(0,Math.PI*2)};
+      makeObjectMesh(obj); objects.push(obj);
     }
-    // alive 必须显式设为 true：绘制函数会跳过已消失的洞。
-    player = { x: WORLD.w / 2, y: WORLD.h / 2, r: 28, vx: 0, vy: 0, color: '#20202b', score: 0, alive: true };
-    const names = ['橘子汽水', '小蓝洞', '咕噜咕噜', '黑洞同学'];
-    bots = names.map((name, i) => ({ x: rand(140, WORLD.w - 140), y: rand(130, WORLD.h - 130), r: rand(22, 27), vx: 0, vy: 0, targetX: 0, targetY: 0, color: ['#ff8b58','#78b8ee','#bb92f2','#f2ca65'][i], name, score: 0, think: 0, alive: true }));
-    bots.forEach(b => { b.targetX = b.x; b.targetY = b.y; });
+    if(player?.mesh) scene.remove(player.mesh); bots.forEach(b=>{if(b.mesh)scene.remove(b.mesh);});
+    player={x:WORLD.w/2,y:WORLD.h/2,r:28,vx:0,vy:0,score:0,alive:true}; player.mesh=makeHole('#22202a',player.r,true);
+    const names=['橘子汽水','小蓝洞','咕噜咕噜','黑洞同学'];
+    bots=names.map((name,i)=>{const b={x:rand(140,WORLD.w-140),y:rand(130,WORLD.h-130),r:rand(22,27),vx:0,vy:0,targetX:0,targetY:0,color:['#ff8b58','#78b8ee','#bb92f2','#f2ca65'][i],name,score:0,think:0,alive:true}; b.targetX=b.x;b.targetY=b.y;b.mesh=makeHole(b.color,b.r,false);return b;});
   }
-
-  function startGame() {
-    makeWorld(); score = 0; timeLeft = ROUND_SECONDS; running = true;
-    scoreEl.textContent = '0'; sizeEl.textContent = Math.round(player.r);
-    overlay.classList.add('hidden'); tip.style.opacity = '1'; feed.innerHTML = '';
-    last = performance.now(); requestAnimationFrame(loop);
-  }
-  startButton.addEventListener('click', startGame);
-
-  function pointerPosition(e) {
-    const rect = canvas.getBoundingClientRect();
-    pointer.x = e.clientX - rect.left; pointer.y = e.clientY - rect.top; pointer.active = true;
-  }
-  canvas.addEventListener('pointerdown', e => { pointerPosition(e); canvas.setPointerCapture?.(e.pointerId); });
-  canvas.addEventListener('pointermove', pointerPosition);
-  canvas.addEventListener('pointerleave', () => { pointer.active = false; });
-  window.addEventListener('keydown', e => { const key = e.key.toLowerCase(); if (['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].includes(key)) { keys.add(key); e.preventDefault(); } });
-  window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
-
-  function cameraPosition() {
-    return { x: WORLD.w < width ? WORLD.w / 2 : clamp(player.x, width/2, WORLD.w-width/2), y: WORLD.h < height ? WORLD.h / 2 : clamp(player.y, height/2, WORLD.h-height/2) };
-  }
-  function updatePlayer(dt, camera) {
-    let dx = 0, dy = 0;
-    if (keys.has('a') || keys.has('arrowleft')) dx--;
-    if (keys.has('d') || keys.has('arrowright')) dx++;
-    if (keys.has('w') || keys.has('arrowup')) dy--;
-    if (keys.has('s') || keys.has('arrowdown')) dy++;
-    if (dx || dy) { const len = Math.hypot(dx, dy); dx /= len; dy /= len; }
-    else if (pointer.active) {
-      const targetX = camera.x + pointer.x - width / 2;
-      const targetY = camera.y + pointer.y - height / 2;
-      dx = targetX - player.x; dy = targetY - player.y;
-      const len = Math.hypot(dx, dy);
-      if (len > 9) { dx /= len; dy /= len; } else { dx = 0; dy = 0; }
-    }
-    const speed = 250 * Math.pow(28 / player.r, .22);
-    player.vx += (dx * speed - player.vx) * Math.min(1, dt * 5);
-    player.vy += (dy * speed - player.vy) * Math.min(1, dt * 5);
-    player.x = clamp(player.x + player.vx * dt, player.r, WORLD.w - player.r);
-    player.y = clamp(player.y + player.vy * dt, player.r, WORLD.h - player.r);
-  }
-
-  function updateBots(dt) {
-    bots.forEach(bot => {
-      if (!bot.alive) return;
-      bot.think -= dt;
-      if (bot.think <= 0) {
-        bot.think = rand(.7, 1.8);
-        let target = null, best = Infinity;
-        for (const obj of objects) {
-          if (!obj.alive || obj.r > bot.r * .72) continue;
-          const d = dist2(bot, obj);
-          if (d < best && d < 380 ** 2) { best = d; target = obj; }
-        }
-        if (target) { bot.targetX = target.x; bot.targetY = target.y; }
-        else { bot.targetX = clamp(bot.x + rand(-300, 300), 50, WORLD.w - 50); bot.targetY = clamp(bot.y + rand(-260, 260), 50, WORLD.h - 50); }
-      }
-      const dx = bot.targetX - bot.x, dy = bot.targetY - bot.y, len = Math.hypot(dx, dy) || 1;
-      const speed = 145 * Math.pow(24 / bot.r, .15);
-      bot.vx += (dx / len * speed - bot.vx) * Math.min(1, dt * 2.4);
-      bot.vy += (dy / len * speed - bot.vy) * Math.min(1, dt * 2.4);
-      bot.x = clamp(bot.x + bot.vx * dt, bot.r, WORLD.w - bot.r);
-      bot.y = clamp(bot.y + bot.vy * dt, bot.r, WORLD.h - bot.r);
-      for (const obj of objects) {
-        if (!obj.alive || obj.r > bot.r * .69) continue;
-        if (dist2(bot, obj) < (bot.r * .82) ** 2) { obj.alive = false; bot.score += obj.points; bot.r = Math.min(70, bot.r + Math.max(.22, obj.r * .035)); }
-      }
-    });
-  }
-
-  function consume() {
-    for (const obj of objects) {
-      if (!obj.alive || obj.r > player.r * .72) continue;
-      if (dist2(player, obj) < (player.r * .79) ** 2) {
-        obj.alive = false; score += obj.points; player.r = Math.min(96, player.r + Math.max(.35, obj.r * .055));
-        showFeed(obj.name, obj.points); playPop();
-        scoreEl.textContent = score.toLocaleString('zh-CN'); sizeEl.textContent = Math.round(player.r);
-      }
-    }
-    bots.forEach(bot => {
-      if (bot.alive && player.r > bot.r * 1.18 && dist2(player, bot) < (player.r * .76) ** 2) {
-        bot.alive = false; score += 100; player.r = Math.min(96, player.r + 5);
-        scoreEl.textContent = score.toLocaleString('zh-CN'); sizeEl.textContent = Math.round(player.r);
-        showFeed(`击败了 ${bot.name}`, 100); playPop();
-      }
-    });
-  }
-
-  function showFeed(name, points) {
-    const item = document.createElement('div'); item.className = 'feed-item';
-    item.innerHTML = `吞掉了 <b>${name}</b>　+${points}`;
-    feed.prepend(item); while (feed.children.length > 3) feed.lastElementChild.remove();
-    clearTimeout(feedTimeout); feedTimeout = setTimeout(() => { if (feed.firstElementChild) feed.firstElementChild.remove(); }, 2300);
-  }
-
-  function drawGround(camX, camY) {
-    ctx.fillStyle = '#7b987a'; ctx.fillRect(0, 0, width, height);
-    for (let y = -((camY - height/2) % 80); y < height + 80; y += 80) {
-      for (let x = -((camX - width/2) % 80); x < width + 80; x += 80) {
-        const wx = x + camX - width/2, wy = y + camY - height/2;
-        ctx.fillStyle = ((Math.floor(wx / 80) + Math.floor(wy / 80)) & 1) ? '#809b7d' : '#789477';
-        ctx.fillRect(x, y, 80, 80);
-        ctx.fillStyle = '#ffffff08'; ctx.fillRect(x + 9, y + 13, 2, 2); ctx.fillRect(x + 54, y + 49, 2, 2);
-      }
-    }
-    ctx.save(); ctx.translate(width/2 - camX, height/2 - camY);
-    for (let x = 0; x <= WORLD.w; x += 400) { ctx.fillStyle = '#c9c7b5'; ctx.fillRect(x - 34, 0, 68, WORLD.h); ctx.fillStyle = '#dfd9c4'; ctx.fillRect(x - 37, 0, 3, WORLD.h); ctx.fillRect(x + 34, 0, 3, WORLD.h); }
-    for (let y = 0; y <= WORLD.h; y += 360) { ctx.fillStyle = '#c9c7b5'; ctx.fillRect(0, y - 28, WORLD.w, 56); ctx.fillStyle = '#dfd9c4'; ctx.fillRect(0, y - 31, WORLD.w, 3); ctx.fillRect(0, y + 28, WORLD.w, 3); }
-    ctx.strokeStyle = '#f1e8c6'; ctx.lineWidth = 2; ctx.setLineDash([12, 14]);
-    for (let x = 0; x <= WORLD.w; x += 400) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD.h); ctx.stroke(); }
-    for (let y = 0; y <= WORLD.h; y += 360) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD.w, y); ctx.stroke(); }
-    ctx.setLineDash([]); ctx.strokeStyle = '#395855'; ctx.lineWidth = 12; ctx.strokeRect(4, 4, WORLD.w - 8, WORLD.h - 8);
-    ctx.restore();
-  }
-
-  function drawObject(obj, camX, camY) {
-    if (!obj.alive) return;
-    const sx = obj.x - camX + width/2, sy = obj.y - camY + height/2;
-    if (sx < -50 || sy < -50 || sx > width + 50 || sy > height + 50) return;
-    ctx.save(); ctx.translate(sx, sy);
-    ctx.fillStyle = '#26362940'; ctx.beginPath(); ctx.ellipse(2, obj.r * .65, obj.r * 1.15, obj.r * .45, 0, 0, Math.PI*2); ctx.fill();
-    if (obj.shape === 'tree') {
-      ctx.fillStyle = '#785840'; ctx.fillRect(-obj.r*.18, -obj.r*.12, obj.r*.36, obj.r*.9);
-      ctx.fillStyle = '#417451'; ctx.beginPath(); ctx.arc(0, -obj.r*.2, obj.r, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#609364'; ctx.beginPath(); ctx.arc(-obj.r*.22, -obj.r*.38, obj.r*.62, 0, Math.PI*2); ctx.fill();
-    } else if (obj.shape === 'car') {
-      ctx.rotate(Math.round(obj.phase) % 2 ? Math.PI/2 : 0); ctx.fillStyle = obj.color; roundRect(ctx, -obj.r*1.12, -obj.r*.62, obj.r*2.24, obj.r*1.24, 4); ctx.fill();
-      ctx.fillStyle = '#a8d1d1'; roundRect(ctx, -obj.r*.45, -obj.r*.44, obj.r*.9, obj.r*.88, 3); ctx.fill();
-      ctx.fillStyle = '#282d32'; ctx.fillRect(-obj.r*.8, -obj.r*.72, obj.r*.35, obj.r*.15); ctx.fillRect(obj.r*.45, -obj.r*.72, obj.r*.35, obj.r*.15); ctx.fillRect(-obj.r*.8, obj.r*.57, obj.r*.35, obj.r*.15); ctx.fillRect(obj.r*.45, obj.r*.57, obj.r*.35, obj.r*.15);
-    } else if (obj.shape === 'house') {
-      ctx.fillStyle = '#dfc99e'; ctx.fillRect(-obj.r*.78, -obj.r*.45, obj.r*1.56, obj.r*1.35);
-      ctx.fillStyle = obj.color; ctx.beginPath(); ctx.moveTo(-obj.r, -obj.r*.35); ctx.lineTo(0, -obj.r*1.1); ctx.lineTo(obj.r, -obj.r*.35); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#805c47'; ctx.fillRect(-obj.r*.2, obj.r*.2, obj.r*.4, obj.r*.7);
-      ctx.fillStyle = '#9bc4c4'; ctx.fillRect(-obj.r*.58, -obj.r*.18, obj.r*.3, obj.r*.3); ctx.fillRect(obj.r*.28, -obj.r*.18, obj.r*.3, obj.r*.3);
-    } else if (obj.shape === 'person') {
-      ctx.fillStyle = obj.color; ctx.beginPath(); ctx.arc(0, -obj.r*.34, obj.r*.34, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = ['#4c6781','#ce7655','#725486','#cfb77c'][Math.floor(obj.phase) % 4]; roundRect(ctx, -obj.r*.42, -obj.r*.02, obj.r*.84, obj.r*.9, obj.r*.27); ctx.fill();
-    } else if (obj.shape === 'lamp') {
-      ctx.fillStyle = '#51575a'; ctx.fillRect(-obj.r*.11, -obj.r*.35, obj.r*.22, obj.r*1.1);
-      ctx.fillStyle = '#f1df9b'; ctx.beginPath(); ctx.arc(0, -obj.r*.45, obj.r*.4, 0, Math.PI*2); ctx.fill();
-    } else {
-      ctx.fillStyle = '#8d8e86'; ctx.beginPath(); ctx.moveTo(-obj.r, obj.r*.4); ctx.lineTo(-obj.r*.7, -obj.r*.5); ctx.lineTo(0, -obj.r*.8); ctx.lineTo(obj.r*.8, -obj.r*.45); ctx.lineTo(obj.r, obj.r*.45); ctx.lineTo(obj.r*.25, obj.r*.8); ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function roundRect(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
-
-  // Layered ellipses, highlights, and cast shadows give the hole a beveled 3D-well look in Canvas.
-  function drawHole(hole, camX, camY, isPlayer) {
-    if (!hole.alive) return;
-    const sx = hole.x - camX + width/2, sy = hole.y - camY + height/2, r = hole.r;
-    if (sx < -r-30 || sy < -r-30 || sx > width+r+30 || sy > height+r+30) return;
-    ctx.save();
-    // Contact shadow makes the hole feel seated in the scene.
-    ctx.fillStyle = '#12151a72'; ctx.beginPath(); ctx.ellipse(sx+3, sy+r*.5, r*1.35, r*.82, 0, 0, Math.PI*2); ctx.fill();
-    // Thick raised lip: lower dark bevel, metallic/color rim, then a bright upper highlight.
-    ctx.fillStyle = isPlayer ? '#101018' : '#20242b';
-    ctx.beginPath(); ctx.ellipse(sx, sy+r*.12, r*1.28, r*.94, 0, 0, Math.PI*2); ctx.fill();
-    const rim = ctx.createLinearGradient(sx-r, sy-r, sx+r, sy+r);
-    if (isPlayer) { rim.addColorStop(0, '#fff0bd'); rim.addColorStop(.22, '#ffb357'); rim.addColorStop(.55, '#f48149'); rim.addColorStop(1, '#9d3e51'); }
-    else { rim.addColorStop(0, '#ffffff'); rim.addColorStop(.5, hole.color); rim.addColorStop(1, '#31333d'); }
-    ctx.fillStyle = rim; ctx.beginPath(); ctx.ellipse(sx, sy, r*1.2, r*.86, 0, 0, Math.PI*2); ctx.fill();
-    ctx.fillStyle = isPlayer ? '#6e3540' : '#171a21'; ctx.beginPath(); ctx.ellipse(sx, sy+r*.12, r*1.04, r*.72, 0, 0, Math.PI*2); ctx.fill();
-    // Deep inner cavity with a directional highlight and a black center.
-    const grad = ctx.createRadialGradient(sx-r*.28, sy-r*.42, r*.03, sx, sy+r*.08, r*1.05);
-    grad.addColorStop(0, '#4b4b59'); grad.addColorStop(.28, '#20212d'); grad.addColorStop(.72, '#080910'); grad.addColorStop(1, '#020307');
-    ctx.fillStyle = grad; ctx.beginPath(); ctx.ellipse(sx, sy-r*.02, r*.98, r*.68, 0, 0, Math.PI*2); ctx.fill();
-    ctx.strokeStyle = isPlayer ? '#ffe0a2' : '#ffffffa8'; ctx.lineWidth = Math.max(1.5, r*.055);
-    ctx.beginPath(); ctx.ellipse(sx-r*.06, sy-r*.08, r*1.12, r*.79, 0, Math.PI*1.08, Math.PI*1.92); ctx.stroke();
-    if (isPlayer) {
-      // Small center glint keeps the player's hole easy to identify at a glance.
-      ctx.fillStyle = '#ffcc83'; ctx.globalAlpha = .72; ctx.beginPath(); ctx.ellipse(sx-r*.35, sy-r*.28, Math.max(2,r*.11), Math.max(1.5,r*.06), -.3, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1;
-    } else if (r > 20) {
-      ctx.fillStyle = '#fff'; ctx.font = '600 10px "Noto Sans SC",sans-serif'; ctx.textAlign = 'center'; ctx.fillText(hole.name, sx, sy-r-11);
-    }
-    ctx.restore();
-  }
-
-  function drawMinimap() {
-    const w = 110, h = 82, x = width - w - 19, y = height - h - 48;
-    ctx.save(); ctx.fillStyle = '#111827c9'; roundRect(ctx, x, y, w, h, 9); ctx.fill();
-    ctx.strokeStyle = '#ffffff31'; ctx.lineWidth = 1; roundRect(ctx, x, y, w, h, 9); ctx.stroke();
-    const px = x + (player.x / WORLD.w) * w, py = y + (player.y / WORLD.h) * h;
-    bots.forEach(b => { if (!b.alive) return; ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(x+(b.x/WORLD.w)*w, y+(b.y/WORLD.h)*h, 2.2, 0, Math.PI*2); ctx.fill(); });
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#ffffff78'; ctx.font = '8px "Noto Sans SC",sans-serif'; ctx.fillText('城区地图', x+8, y+12);
-    ctx.restore();
-  }
-
-  function render() {
-    const camera = cameraPosition();
-    drawGround(camera.x, camera.y);
-    // Draw the closest objects first and the player last so it is never hidden by scenery.
-    objects.sort((a, b) => a.y - b.y);
-    objects.forEach(o => drawObject(o, camera.x, camera.y));
-    bots.forEach(b => drawHole(b, camera.x, camera.y, false));
-    drawHole(player, camera.x, camera.y, true);
-    drawMinimap();
-  }
-
-  function loop(now) {
-    if (!running) return;
-    const dt = Math.min((now - last) / 1000, .04); last = now;
-    timeLeft = Math.max(0, timeLeft - dt);
-    updatePlayer(dt, cameraPosition()); updateBots(dt); consume(); render(); updateTimer();
-    if (timeLeft <= 0) { endGame(); return; }
-    requestAnimationFrame(loop);
-  }
-
-  function updateTimer() {
-    const total = Math.ceil(timeLeft), mm = String(Math.floor(total/60)).padStart(2,'0'), ss = String(total%60).padStart(2,'0');
-    timerEl.textContent = `${mm}:${ss}`; timerEl.style.color = total <= 15 ? '#ff7777' : '';
-  }
-  function endGame() {
-    running = false; const rank = 1 + bots.filter(b => b.alive && b.score > score).length;
-    titleEl.innerHTML = rank === 1 ? '你是<span>吞噬之王！</span>' : '挑战<span>结束</span>';
-    textEl.textContent = `本局得分 ${score.toLocaleString('zh-CN')}，黑洞尺寸 ${Math.round(player.r)}。${rank === 1 ? '太棒了，整座城市都被你征服！' : `你获得了第 ${rank} 名，再来一局冲击榜首吧！`}`;
-    startButton.innerHTML = '再玩一局 <span>↻</span>'; overlay.classList.remove('hidden');
-  }
-  function playPop() {
-    if (!audioEnabled) return;
-    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); const osc = audio.createOscillator(), gain = audio.createGain(); osc.type='sine'; osc.frequency.setValueAtTime(420,audio.currentTime); osc.frequency.exponentialRampToValueAtTime(160,audio.currentTime+.09); gain.gain.setValueAtTime(.08,audio.currentTime); gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.1); osc.connect(gain); gain.connect(audio.destination); osc.start(); osc.stop(audio.currentTime+.11); } catch (_) { /* 音效不可用时不影响游戏 */ }
-  }
-  soundButton.addEventListener('click', () => { audioEnabled = !audioEnabled; soundButton.classList.toggle('muted', !audioEnabled); soundButton.textContent = audioEnabled ? '♫' : '♪'; soundButton.setAttribute('aria-label', audioEnabled ? '关闭音效' : '开启音效'); });
-
-  makeWorld(); render();
-  function idleRender() { if (!running) { render(); requestAnimationFrame(idleRender); } }
-  requestAnimationFrame(idleRender);
+  function startGame(){ makeWorld();score=0;timeLeft=ROUND_SECONDS;running=true;scoreEl.textContent='0';sizeEl.textContent=Math.round(player.r);overlay.classList.add('hidden');tip.style.opacity='1';feed.innerHTML='';last=performance.now();requestAnimationFrame(loop); }
+  startButton.addEventListener('click',startGame);
+  function pointerPosition(e){const rect=canvas.getBoundingClientRect();pointer.x=e.clientX-rect.left;pointer.y=e.clientY-rect.top;pointer.active=true;}
+  canvas.addEventListener('pointerdown',e=>{pointerPosition(e);canvas.setPointerCapture?.(e.pointerId);}); canvas.addEventListener('pointermove',pointerPosition); canvas.addEventListener('pointerleave',()=>{pointer.active=false;});
+  window.addEventListener('keydown',e=>{const key=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].includes(key)){keys.add(key);e.preventDefault();}}); window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+  function updatePlayer(dt){let dx=0,dy=0;if(keys.has('a')||keys.has('arrowleft'))dx--;if(keys.has('d')||keys.has('arrowright'))dx++;if(keys.has('w')||keys.has('arrowup'))dy--;if(keys.has('s')||keys.has('arrowdown'))dy++;if(dx||dy){const l=Math.hypot(dx,dy);dx/=l;dy/=l;}else if(pointer.active){const viewH=2*camera.position.y*Math.tan(THREE.MathUtils.degToRad(camera.fov/2));const tx=player.x+(pointer.x-width/2)*viewH/Math.max(height,1);const ty=player.y+(pointer.y-height/2)*viewH/Math.max(height,1);dx=tx-player.x;dy=ty-player.y;const l=Math.hypot(dx,dy);if(l>9){dx/=l;dy/=l;}else{dx=0;dy=0;}}const speed=250*Math.pow(28/player.r,.22);player.vx+=(dx*speed-player.vx)*Math.min(1,dt*5);player.vy+=(dy*speed-player.vy)*Math.min(1,dt*5);player.x=clamp(player.x+player.vx*dt,player.r,WORLD.w-player.r);player.y=clamp(player.y+player.vy*dt,player.r,WORLD.h-player.r);}
+  function updateBots(dt){bots.forEach(bot=>{if(!bot.alive)return;bot.think-=dt;if(bot.think<=0){bot.think=rand(.7,1.8);let target=null,best=Infinity;for(const obj of objects){if(!obj.alive||obj.r>bot.r*.72)continue;const d=dist2(bot,obj);if(d<best&&d<380**2){best=d;target=obj;}}if(target){bot.targetX=target.x;bot.targetY=target.y;}else{bot.targetX=clamp(bot.x+rand(-300,300),50,WORLD.w-50);bot.targetY=clamp(bot.y+rand(-260,260),50,WORLD.h-50);}}const dx=bot.targetX-bot.x,dy=bot.targetY-bot.y,l=Math.hypot(dx,dy)||1,s=145*Math.pow(24/bot.r,.15);bot.vx+=(dx/l*s-bot.vx)*Math.min(1,dt*2.4);bot.vy+=(dy/l*s-bot.vy)*Math.min(1,dt*2.4);bot.x=clamp(bot.x+bot.vx*dt,bot.r,WORLD.w-bot.r);bot.y=clamp(bot.y+bot.vy*dt,bot.r,WORLD.h-bot.r);for(const obj of objects){if(!obj.alive||obj.r>bot.r*.69)continue;if(dist2(bot,obj)<(bot.r*.82)**2){obj.alive=false;obj.mesh.visible=false;bot.score+=obj.points;bot.r=Math.min(70,bot.r+Math.max(.22,obj.r*.035));}}});}
+  function consume(){for(const obj of objects){if(!obj.alive||obj.r>player.r*.72)continue;if(dist2(player,obj)<(player.r*.79)**2){obj.alive=false;obj.mesh.visible=false;score+=obj.points;player.r=Math.min(96,player.r+Math.max(.35,obj.r*.055));showFeed(obj.name,obj.points);playPop();scoreEl.textContent=score.toLocaleString('zh-CN');sizeEl.textContent=Math.round(player.r);}}bots.forEach(bot=>{if(bot.alive&&player.r>bot.r*1.18&&dist2(player,bot)<(player.r*.76)**2){bot.alive=false;bot.mesh.visible=false;score+=100;player.r=Math.min(96,player.r+5);scoreEl.textContent=score.toLocaleString('zh-CN');sizeEl.textContent=Math.round(player.r);showFeed(`击败了 ${bot.name}`,100);playPop();}});}
+  function showFeed(name,points){const item=document.createElement('div');item.className='feed-item';item.innerHTML=`吞掉了 <b>${name}</b>　+${points}`;feed.prepend(item);while(feed.children.length>3)feed.lastElementChild.remove();clearTimeout(feedTimeout);feedTimeout=setTimeout(()=>{if(feed.firstElementChild)feed.firstElementChild.remove();},2300);}
+  function syncMeshes(){for(const obj of objects){if(obj.mesh)obj.mesh.visible=obj.alive;}for(const b of bots){b.mesh.visible=b.alive;b.mesh.position.set(b.x,0,b.y);const s=b.r/b.mesh.userData.baseRadius;b.mesh.scale.setScalar(s);}player.mesh.position.set(player.x,0,player.y);const ps=player.r/player.mesh.userData.baseRadius;player.mesh.scale.setScalar(ps);}
+  function render(){syncMeshes();const target=new THREE.Vector3(player.x,0,player.y);camera.position.set(player.x,Math.max(420,player.r*15),player.y+Math.max(250,player.r*8));camera.lookAt(target);camera.updateMatrixWorld();renderer.render(scene,camera);}
+  function loop(now){if(!running)return;const dt=Math.min((now-last)/1000,.04);last=now;timeLeft=Math.max(0,timeLeft-dt);updatePlayer(dt);updateBots(dt);consume();render();updateTimer();if(timeLeft<=0){endGame();return;}requestAnimationFrame(loop);}
+  function updateTimer(){const t=Math.ceil(timeLeft),mm=String(Math.floor(t/60)).padStart(2,'0'),ss=String(t%60).padStart(2,'0');timerEl.textContent=`${mm}:${ss}`;timerEl.style.color=t<=15?'#ff7777':'';}
+  function endGame(){running=false;const rank=1+bots.filter(b=>b.alive&&b.score>score).length;titleEl.innerHTML=rank===1?'你是<span>吞噬之王！</span>':'挑战<span>结束</span>';textEl.textContent=`本局得分 ${score.toLocaleString('zh-CN')}，黑洞尺寸 ${Math.round(player.r)}。${rank===1?'太棒了，整座城市都被你征服！':`你获得了第 ${rank} 名，再来一局冲击榜首吧！`}`;startButton.innerHTML='再玩一局 <span>↻</span>';overlay.classList.remove('hidden');}
+  function playPop(){if(!audioEnabled)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();const osc=audio.createOscillator(),gain=audio.createGain();osc.type='sine';osc.frequency.setValueAtTime(420,audio.currentTime);osc.frequency.exponentialRampToValueAtTime(160,audio.currentTime+.09);gain.gain.setValueAtTime(.08,audio.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.1);osc.connect(gain);gain.connect(audio.destination);osc.start();osc.stop(audio.currentTime+.11);}catch(_){}}
+  soundButton.addEventListener('click',()=>{audioEnabled=!audioEnabled;soundButton.classList.toggle('muted',!audioEnabled);soundButton.textContent=audioEnabled?'♫':'♪';});
+  makeWorld();render();function idleRender(){if(!running){render();requestAnimationFrame(idleRender);}}requestAnimationFrame(idleRender);
 })();

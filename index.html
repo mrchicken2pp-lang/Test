@@ -4,45 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#101524">
-  <title>吞噬都市 — 黑洞大作战</title>
+  <title>吞噬都市 — 3D 黑洞大作战</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="game-shell">
-    <canvas id="game" aria-label="黑洞吞噬游戏画面"></canvas>
-
+    <canvas id="game" aria-label="3D 黑洞吞噬游戏画面"></canvas>
     <header class="topbar">
       <a class="brand" href="#" aria-label="吞噬都市首页"><span class="brand-mark">◉</span><span>吞噬<span class="brand-accent">都市</span></span></a>
       <div class="hud">
-        <div class="hud-card"><span class="hud-label">��分</span><strong id="score">0</strong></div>
-        <div class="hud-card"><span class="hud-label">黑洞尺寸</span><strong id="size">24</strong></div>
+        <div class="hud-card"><span class="hud-label">得分</span><strong id="score">0</strong></div>
+        <div class="hud-card"><span class="hud-label">黑洞尺寸</span><strong id="size">28</strong></div>
         <div class="hud-card timer-card"><span class="hud-label">剩余时间</span><strong id="timer">02:00</strong></div>
       </div>
       <button class="sound-button" id="soundButton" aria-label="切换音效" title="切换音效">♫</button>
     </header>
-
     <div class="tip" id="tip"><span class="tip-dot"></span>移动鼠标或按 <b>W A S D</b> 控制黑洞</div>
     <div class="feed" id="feed" aria-live="polite"></div>
-
     <section class="overlay" id="overlay">
       <div class="dialog">
-        <div class="eyebrow"><span></span> 城市吞噬挑战</div>
+        <div class="eyebrow"><span></span> 3D 城市吞噬挑战</div>
         <h1 id="overlayTitle">成为<span>吞噬之王</span></h1>
-        <p id="overlayText">控制黑洞在城市中移动，吞下比自己小的物体，不断成长！两分钟内尽可能获得高分。</p>
+        <p id="overlayText">控制你的黑洞在立体城市中移动，吞下比自己小的物体，不断成长！两分钟内尽可能获得高分。</p>
         <div class="howto">
-          <div class="howto-icon">⌖</div>
-          <div><strong>移动黑洞</strong><small>鼠标 / 触屏，或使用 WASD</small></div>
-          <div class="howto-icon orange">⬇</div>
-          <div><strong>吞噬成长</strong><small>只能吞下比黑洞小的物体</small></div>
+          <div class="howto-icon">⌖</div><div><strong>移动黑洞</strong><small>鼠标 / 触屏，或使用 WASD</small></div>
+          <div class="howto-icon orange">⬇</div><div><strong>吞噬成长</strong><small>只能吞下比黑洞小的物体</small></div>
         </div>
         <button class="start-button" id="startButton">开始游戏 <span>→</span></button>
-        <div class="dialog-foot">无需下载 · 即开即玩</div>
+        <div class="dialog-foot">3D 立体场景 · 无需下载</div>
       </div>
     </section>
-
-    <div class="mobile-controls" aria-hidden="true"><span>拖动屏幕控制黑洞</span></div>
-    <footer class="bottom-bar"><span>吞噬都市 <i>·</i> 黑洞大作战</span><span>地图 <b>绿荫城区</b></span></footer>
+    <footer class="bottom-bar"><span>吞噬都市 <i>·</i> 3D 黑洞大作战</span><span>地图 <b>绿荫城区</b></span></footer>
   </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
   <script src="game.js"></script>
 </body>
 </html>
